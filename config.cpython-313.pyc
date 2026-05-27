@@ -1,0 +1,181 @@
+from telegram import Update, ReplyKeyboardMarkup, KeyboardButton
+from telegram.ext import ContextTypes, ConversationHandler, CommandHandler, MessageHandler, filters
+
+# Состояния для ConversationHandler
+SUBJECT, TIME, ROOM = range(3)
+
+# Временное хранилище расписания (теперь можно редактировать)
+schedule_data = {
+    "tomorrow": {
+        "date": "01.04.2026",
+        "pairs": []
+    },
+    "changes": "Замен нет",
+    "forgotten_subject": "Программирование"
+}
+
+# Клавиатура с кнопками
+def get_main_keyboard():
+    keyboard = [
+        [KeyboardButton("📅 Расписание на завтра"), KeyboardButton("🔄 Замены")],
+        [KeyboardButton("💡 Что забыл?"), KeyboardButton("➕ Добавить пару")],
+        [KeyboardButton("🗑️ Очистить расписание"), KeyboardButton("❓ Помощь")]
+    ]
+    return ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
+
+# Функция 1: Старт — приветственное сообщение с кнопками
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_name = update.effective_user.first_name
+    
+    await update.message.reply_text(
+        f"Привет, {user_name}! 👋\n\n"
+        f"Я бот-планировщик учебного расписания.\n\n"
+        f"✨ <b>Что я умею:</b>\n"
+        f"• Показывать расписание на завтра\n"
+        f"• Добавлять/удалять пары\n"
+        f"• Показывать замены\n"
+        f"• Напоминать о забытых предметах\n\n"
+        f"👇 Используйте кнопки ниже:",
+        reply_markup=get_main_keyboard(),
+        parse_mode="HTML"
+    )
+
+# Функция 2: Расписание на завтра
+async def tomorrow_schedule(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    schedule = schedule_data["tomorrow"]
+    
+    if not schedule["pairs"]:
+        await update.message.reply_text(
+            f"📚 <b>Расписание на {schedule['date']}</b>\n\n"
+            f"❌ Пока нет добавленных пар.\n"
+            f"Нажмите <b>«➕ Добавить пару»</b> чтобы создать расписание.",
+            parse_mode="HTML"
+        )
+        return
+    
+    message = f"📚 <b>Расписание на {schedule['date']}</b>\n\n"
+    
+    # Сортируем пары по времени
+    sorted_pairs = sorted(schedule["pairs"], key=lambda x: x["time"])
+    
+    for i, pair in enumerate(sorted_pairs, 1):
+        message += f"<b>{i}.</b> ⏰ {pair['time']}\n"
+        message += f"   📖 {pair['subject']}\n"
+        message += f"   🏛️ Ауд. {pair['room']}\n\n"
+    
+    await update.message.reply_text(message, parse_mode="HTML")
+
+# Функция 3: Информация о заменах
+async def check_changes(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    changes = schedule_data["changes"]
+    await update.message.reply_text(
+        f"🔄 <b>Информация о заменах</b>\n\n{changes}",
+        parse_mode="HTML",
+        reply_markup=get_main_keyboard()
+    )
+
+# Функция 4: Напоминание о забытой паре
+async def forgot_pair(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    schedule = schedule_data["tomorrow"]
+    
+    if not schedule["pairs"]:
+        await update.message.reply_text(
+            "📭 Расписание пустое. Добавьте пары!",
+            reply_markup=get_main_keyboard()
+        )
+        return
+    
+    # Находим первую пару (можно сделать выбор)
+    first_pair = sorted(schedule["pairs"], key=lambda x: x["time"])[0]
+    subject = first_pair["subject"]
+    
+    await update.message.reply_text(
+        f"💡 <b>Напоминание!</b>\n\n"
+        f"Завтра первая пара: <b>{subject}</b>\n"
+        f"Не забудьте подготовиться! 📖",
+        parse_mode="HTML",
+        reply_markup=get_main_keyboard()
+    )
+
+# Функция 5: Очистить расписание
+async def clear_schedule(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    schedule_data["tomorrow"]["pairs"] = []
+    await update.message.reply_text(
+        "🗑️ <b>Расписание очищено!</b>\nТеперь можно добавить новые пары.",
+        parse_mode="HTML",
+        reply_markup=get_main_keyboard()
+    )
+
+# Функция 6: Помощь
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "📖 <b>Доступные команды:</b>\n\n"
+        "📅 <b>Расписание на завтра</b> — показать расписание\n"
+        "➕ <b>Добавить пару</b> — добавить новый предмет\n"
+        "🔄 <b>Замены</b> — информация о заменах\n"
+        "💡 <b>Что забыл?</b> — напоминание о первой паре\n"
+        "🗑️ <b>Очистить расписание</b> — удалить все пары\n"
+        "❓ <b>Помощь</b> — это сообщение",
+        parse_mode="HTML",
+        reply_markup=get_main_keyboard()
+    )
+
+# ====== ДОБАВЛЕНИЕ ПАРЫ (Conversation) ======
+
+async def add_pair_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "📝 <b>Добавление новой пары</b>\n\n"
+        "Введите <b>название предмета</b>:\n"
+        "(или /cancel для отмены)",
+        parse_mode="HTML"
+    )
+    return SUBJECT
+
+async def add_pair_subject(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['subject'] = update.message.text
+    await update.message.reply_text(
+        f"📚 Предмет: <b>{update.message.text}</b>\n\n"
+        "Теперь введите <b>время пары</b> в формате:\n"
+        "<code>09:00-10:30</code>",
+        parse_mode="HTML"
+    )
+    return TIME
+
+async def add_pair_time(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['time'] = update.message.text
+    await update.message.reply_text(
+        f"⏰ Время: <b>{update.message.text}</b>\n\n"
+        "Теперь введите <b>номер аудитории</b>:",
+        parse_mode="HTML"
+    )
+    return ROOM
+
+async def add_pair_room(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    room = update.message.text
+    
+    # Сохраняем пару
+    new_pair = {
+        "subject": context.user_data['subject'],
+        "time": context.user_data['time'],
+        "room": room
+    }
+    
+    schedule_data["tomorrow"]["pairs"].append(new_pair)
+    
+    await update.message.reply_text(
+        f"✅ <b>Пара успешно добавлена!</b>\n\n"
+        f"📖 {new_pair['subject']}\n"
+        f"⏰ {new_pair['time']}\n"
+        f"🏛️ Ауд. {new_pair['room']}",
+        parse_mode="HTML",
+        reply_markup=get_main_keyboard()
+    )
+    
+    return ConversationHandler.END
+
+async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "❌ Добавление пары отменено.",
+        reply_markup=get_main_keyboard()
+    )
+    return ConversationHandler.END
